@@ -13,9 +13,10 @@ const error=msg=>{const e=$('alert');e.textContent=msg;e.classList.remove('hidde
 const clearError=()=>$('alert').classList.add('hidden');
 const call=(name,...args)=>new Promise((resolve,reject)=>{if(!window.google||!google.script||!google.script.run){reject(new Error('Atidaryk programą per paskelbtą Google Apps Script Web App URL.'));return;}google.script.run.withSuccessHandler(resolve).withFailureHandler(e=>reject(new Error(e.message||String(e))))[name](...args)});
 const execute=async(fn)=>{try{clearError();await fn()}catch(e){error(e.message||String(e))}};
-function load(month){state.month=month;return execute(async()=>{const data=await call('apiInit',month);render(data)})}
+let loadSequence=0;
+function load(month){const seq=++loadSequence;return execute(async()=>{const data=await call('apiInit',month);if(seq!==loadSequence)return;render(data)})}
 function changeMonth(n){const [y,m]=state.month.split('-').map(Number);let d=new Date(y,m-1+n,1);load(d.getFullYear()+'-'+pad(d.getMonth()+1))}
-function render(data){state.data=data;const [year,m]=data.month.split('-').map(Number);$('monthTitle').textContent=months[m-1]+' '+year;
+function render(data){state.month=data.month;state.data=data;$('historyMonth').value=data.month;const [payYear,payMonth]=data.month.split('-').map(Number);const pay=new Date(payYear,payMonth,1);$('historyLabel').textContent='Darbo mėnuo: '+months[payMonth-1]+' '+payYear+' · Atlyginimas paprastai mokamas: '+months[pay.getMonth()]+' '+pay.getFullYear();const [year,m]=data.month.split('-').map(Number);$('monthTitle').textContent=months[m-1]+' '+year;
 const s=data.settings,t=data.shifts.totals;
 $('norm').value=s?s.normHours:'';$('grossRate').value=s?s.grossRate:data.defaults.grossRate;$('netRate').value=s?s.netRate:data.defaults.netRate;
 $('gross').textContent=s?euros(t.gross):'—';$('net').textContent=s?euros(t.net):'—';$('hours').textContent=hours(t.workedHours);$('overtime').textContent=s?hours(t.overtimeHours):'—';
@@ -40,6 +41,15 @@ $('shiftForm').addEventListener('submit',saveShift);$('closeShift').addEventList
 $('addPlaceInline').addEventListener('click',()=>{state.pendingPlace=true;$('shiftDialog').close();$('placeDialog').showModal()});
 $('navPlaces').addEventListener('click',()=>{state.pendingPlace=false;$('placeDialog').showModal()});$('navSettings').addEventListener('click',()=>$('norm').scrollIntoView({behavior:'smooth'}));$('placeForm').addEventListener('submit',savePlace);$('closePlace').addEventListener('click',()=>{$('placeDialog').close();if(state.pendingPlace){state.pendingPlace=false;$('shiftDialog').showModal()}});
 $('deleteShift').addEventListener('click',()=>{if(!state.editing||!confirm('Tikrai ištrinti šią pamainą?'))return;execute(async()=>{const data=await call('apiDeleteShift',state.editing,state.month);$('shiftDialog').close();render(data);toast('Pamaina ištrinta')})});$('exportCSV').addEventListener('click',exportCSV);
+const history=document.createElement('section');
+history.className='panel';
+history.style.cssText='margin-bottom:16px;padding:16px';
+history.innerHTML='<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px"><button type="button" class="button muted" id="lastMonth">‹ Praėjęs mėnuo</button><label for="historyMonth">Pasirink mėnesį</label><input id="historyMonth" type="month" style="min-width:145px;width:auto"><button type="button" class="button muted" id="historyCurrent">Šis mėnuo</button></div><p id="historyLabel" style="margin-top:10px;color:var(--text);font-size:14px" aria-live="polite"></p>';
+document.querySelector('.stats').before(history);
+$('lastMonth').addEventListener('click',()=>{const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-1);load(d.getFullYear()+'-'+pad(d.getMonth()+1))});
+$('historyCurrent').addEventListener('click',()=>load(today().slice(0,7)));
+$('historyMonth').addEventListener('change',()=>{const m=$('historyMonth').value;if(/^\d{4}-(0[1-9]|1[0-2])$/.test(m))load(m)});
+document.querySelectorAll('.stats .hint')[0].textContent='Pasirinkto darbo mėnesio prognozė';
 load(today().slice(0,7));
 })();
 </script>
