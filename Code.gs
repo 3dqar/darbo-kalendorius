@@ -14,11 +14,11 @@ function doGet() {
   try {
     const root = 'https://raw.githubusercontent.com/3dqar/darbo-kalendorius/main/';
     const names = ['Index.html','Styles.html','Client.html'];
-    const cache = CacheService.getScriptCache();
+    
     let html = null;
     if (!html) {
       const responses = UrlFetchApp.fetchAll(names.map(name=>({url:root+name,muteHttpExceptions:true})));
-      if (responses.some(r=>r.getResponseCode()!==200)) throw new Error('Incomplete UI');
+      responses.forEach((r,i)=>{if(r.getResponseCode()!==200)throw new Error(names[i]+': HTTP '+r.getResponseCode());});
       const [index,styles,client] = responses.map(r=>r.getContentText('UTF-8'));
       const styleTag = "<?!= include('Styles'); ?>";
       const clientTag = "<?!= include('Client'); ?>";
@@ -27,6 +27,7 @@ function doGet() {
       
     }
     output = HtmlService.createHtmlOutput(html);
+    console.log('GitHub UI loaded successfully');
   } catch (e) {
     console.warn('GitHub UI unavailable: '+e.message);
     output = HtmlService.createTemplateFromFile('Index').evaluate();
@@ -57,8 +58,38 @@ function records_(name) {
   const sh = book_().getSheetByName(name);
   if (!sh || sh.getLastRow() < 2) return [];
   const headers = SHEETS[name];
-  return sh.getRange(2,1,sh.getLastRow()-1,headers.length).getValues().map(row => {
-    const o={}; headers.forEach((k,i)=>o[k]=String(row[i] === null ? '' : row[i])); return o;
+  const range = sh.getRange(2,1,sh.getLastRow()-1,headers.length);
+  const values = range.getValues();
+  const display = range.getDisplayValues();
+  const tz = book_().getSpreadsheetTimeZone();
+  return values.map((row,j)=>{
+    const o={};
+    headers.forEach((k,i)=>{
+      const raw=row[i];
+      let v=String(display[j][i] ?? '').trim();
+      if(k==='start'||k==='end'){
+        if(typeof raw==='number' && raw>=0 && raw<1){
+          const mins=Math.round(raw*1440)%1440;
+          v=String(Math.floor(mins/60)).padStart(2,'0')+':'+String(mins%60).padStart(2,'0');
+        } else {
+          const m=v.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/i);
+          if(!m) throw new Error('Neteisingas laikas lape '+name+', eilutėje '+(j+2)+': '+v);
+          let h=Number(m[1]);
+          if(m[3]) h=h%12+(m[3].toUpperCase()==='PM'?12:0);
+          v=String(h).padStart(2,'0')+':'+m[2];
+          if(!isTime_(v)) throw new Error('Neteisingas laikas: '+v);
+        }
+      } else if(k==='date'||k==='month'){
+        if(raw instanceof Date) v=Utilities.formatDate(raw,tz,k==='date'?'yyyy-MM-dd':'yyyy-MM');
+        else v=String(raw??'').trim();
+      } else if(['normHours','grossRate','netRate','breakMinutes'].includes(k)){
+        v=String(raw??'').trim().replace(',','.');
+      } else {
+        v=String(raw??'').trim();
+      }
+      o[k]=v;
+    });
+    return o;
   });
 }
 function apiInit(month) {
@@ -79,8 +110,9 @@ function isDate_(s){ if(!/^\d{4}-\d{2}-\d{2}$/.test(s))return false; const d=new
 function isTime_(s){return /^([01]\d|2[0-3]):[0-5]\d$/.test(s);}
 function positive_(v,max){const n=Number(v); if(!Number.isFinite(n)||n<0||n>max)throw new Error('Neteisingas skaičius.');return n;}
 function withLock_(fn){const lock=LockService.getDocumentLock()||LockService.getScriptLock();lock.waitLock(20000);try{ensure_();return fn();}finally{lock.releaseLock();}}
-function addRow_(name, values){book_().getSheetByName(name).appendRow(values);}
-function updateRow_(name,id,values){const sh=book_().getSheetByName(name); const rows=records_(name); const n=rows.findIndex(r=>r.id===id || (name==='months'&&r.month===id));if(n<0)throw new Error('Įrašas nerastas.');sh.getRange(n+2,1,1,values.length).setValues([values]);}
+function addRow_(name, values){const sh=book_().getSheetByName(name);const row=sh.getLastRow()+1;if(row>sh.getMaxRows())sh.insertRowsAfter(sh.getMaxRows(),1);writeRow_(sh,name,row,values);}
+function writeRow_(sh,name,row,values){const headers=SHEETS[name];headers.forEach((k,i)=>{if(['date','month','start','end'].includes(k))sh.getRange(row,i+1).setNumberFormat('@');});sh.getRange(row,1,1,values.length).setValues([values]);}
+function updateRow_(name,id,values){const sh=book_().getSheetByName(name); const rows=records_(name); const n=rows.findIndex(r=>r.id===id || (name==='months'&&r.month===id));if(n<0)throw new Error('Įrašas nerastas.');writeRow_(sh,name,n+2,values);}
 function apiSavePlace(payload){return withLock_(()=>{
   const name=String(payload.name||'').trim();const address=String(payload.address||'').trim();
   if(name.length<2||name.length>80||address.length>180)throw new Error('Patikrinkite darbo vietos pavadinimą ir adresą.');
