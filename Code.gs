@@ -8,9 +8,37 @@ const NIGHT_FROM = 22 * 60;
 const NIGHT_TO = 6 * 60;
 const TZ = 'Europe/Vilnius';
 
+// Only UI files are loaded remotely. Server functions and Sheets remain local.
 function doGet() {
-  return HtmlService.createTemplateFromFile('Index').evaluate()
-    .setTitle('Darbo kalendorius')
+  let output;
+  try {
+    const head = UrlFetchApp.fetch('https://api.github.com/repos/3dqar/darbo-kalendorius/commits/main', {
+      headers: {'Accept':'application/vnd.github+json'}, muteHttpExceptions:true
+    });
+    if (head.getResponseCode() !== 200) throw new Error('GitHub unavailable');
+    const sha = JSON.parse(head.getContentText()).sha;
+    if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid revision');
+    const root = 'https://raw.githubusercontent.com/3dqar/darbo-kalendorius/' + sha + '/';
+    const names = ['Index.html','Styles.html','Client.html'];
+    const cache = CacheService.getScriptCache();
+    let html = cache.get('ui:' + sha);
+    if (!html) {
+      const responses = UrlFetchApp.fetchAll(names.map(name=>({url:root+name,muteHttpExceptions:true})));
+      if (responses.some(r=>r.getResponseCode()!==200)) throw new Error('Incomplete UI');
+      const [index,styles,client] = responses.map(r=>r.getContentText('UTF-8'));
+      const styleTag = "<?!= include('Styles'); ?>";
+      const clientTag = "<?!= include('Client'); ?>";
+      if (!index.includes(styleTag)||!index.includes(clientTag)||!client.includes('<script>')||!styles.includes('<style>')) throw new Error('Invalid UI format');
+      html = index.replace(styleTag,()=>styles).replace(clientTag,()=>client);
+      try { cache.put('ui:'+sha,html,21600); } catch (e) { console.warn('UI cache unavailable'); }
+    }
+    output = HtmlService.createHtmlOutput(html);
+  } catch (e) {
+    console.warn('GitHub UI unavailable: '+e.message);
+    output = HtmlService.createTemplateFromFile('Index').evaluate();
+    output.append('<div style="position:fixed;bottom:0;left:0;right:0;background:#433122;color:#ffdaa9;padding:8px;text-align:center;z-index:99">GitHub nepasiekiamas – rodoma vietinė atsarginė versija.</div>');
+  }
+  return output.setTitle('Darbo kalendorius')
     .addMetaTag('viewport','width=device-width, initial-scale=1');
 }
 function include(filename) { return HtmlService.createHtmlOutputFromFile(filename).getContent(); }
