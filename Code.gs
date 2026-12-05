@@ -12,16 +12,10 @@ const TZ = 'Europe/Vilnius';
 function doGet() {
   let output;
   try {
-    const head = UrlFetchApp.fetch('https://api.github.com/repos/3dqar/darbo-kalendorius/commits/main', {
-      headers: {'Accept':'application/vnd.github+json'}, muteHttpExceptions:true
-    });
-    if (head.getResponseCode() !== 200) throw new Error('GitHub unavailable');
-    const sha = JSON.parse(head.getContentText()).sha;
-    if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid revision');
-    const root = 'https://raw.githubusercontent.com/3dqar/darbo-kalendorius/' + sha + '/';
+    const root = 'https://raw.githubusercontent.com/3dqar/darbo-kalendorius/main/';
     const names = ['Index.html','Styles.html','Client.html'];
     const cache = CacheService.getScriptCache();
-    let html = cache.get('ui:' + sha);
+    let html = null;
     if (!html) {
       const responses = UrlFetchApp.fetchAll(names.map(name=>({url:root+name,muteHttpExceptions:true})));
       if (responses.some(r=>r.getResponseCode()!==200)) throw new Error('Incomplete UI');
@@ -30,7 +24,7 @@ function doGet() {
       const clientTag = "<?!= include('Client'); ?>";
       if (!index.includes(styleTag)||!index.includes(clientTag)||!client.includes('<script>')||!styles.includes('<style>')) throw new Error('Invalid UI format');
       html = index.replace(styleTag,()=>styles).replace(clientTag,()=>client);
-      try { cache.put('ui:'+sha,html,21600); } catch (e) { console.warn('UI cache unavailable'); }
+      
     }
     output = HtmlService.createHtmlOutput(html);
   } catch (e) {
